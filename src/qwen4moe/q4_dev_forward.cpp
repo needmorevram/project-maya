@@ -5612,7 +5612,9 @@ struct runner {
             mmc(q4fast_mtp, L.eh_proj_h, B(B_CAT) + d.E, 2 * d.E, T * d.hc, B(B_XN), d.E);
             elem(q4_elem_add, B(B_RES), d.E, B(B_XN), d.E, B(B_RES), d.E, T * d.hc, d.E);
         }
-        if (batch == nullptr && h_out == nullptr && f.moe_counts == nullptr) {
+        // (the KV-only update mixes with the separate hc_attn_down; a merged hc_attn_down_inject, as the GGUF files
+        // store it, leaves hc_attn_down empty: such a block takes the whole path below)
+        if (batch == nullptr && h_out == nullptr && f.moe_counts == nullptr && L.hc_attn_di.data == nullptr) {
             hc_mix(B(B_RES), T, L.hc_attn_norm, L.hc_attn_down, L.hc_attn_up, q4_wdesc{}, q4_wdesc{}, 0, B(B_CUR),
                    nullptr);
             attn_kv_only((int) il, L);
@@ -5741,19 +5743,29 @@ q4_fwd_arena_layout q4_dev_forward_arena(const q4::model & m, int32_t T_cap, int
     ded(B_BLK);
     ded(B_INJ);
     ded(B_HD);
+    // attn_gguf's buffers get ranges of their own: B_PART (split-KV partials) was never placed and stayed at offset 0,
+    // on top of B_RES (the residual), and B_GATE (attn_prep -> attn) is live together with group 4's B_Q/B_K/B_V.
+    // A FITQ or EXL3 model never runs attn_gguf (its B_PART is one float): its B_GATE holds only hc_mix's split up
+    // product and stays in group 2, which keeps its arena T_cap * max(hc_dim, n_embd_q) floats smaller
+    const bool trellis = m.file().is_fitq() || m.file().is_exl3();
+    ded(B_PART);
+    if (!trellis) {
+        ded(B_GATE);
+    }
 
     uint64_t arena_end = base;
     auto     finish_g  = [&](uint64_t cur) {
         if (cur > arena_end) arena_end = cur;
     };
 
-    // Group 1: PLE (in-place PKEYN=PKEY, PGATED=PQ, PNORM=PKEY)
+    // Group 1: PLE (in-place PKEYN=PKEY, PGATED=PQ; PNORM has its own rows)
     {
         uint64_t cur              = base;
         out.offsets[B_PKEY]       = cur;
         out.offsets[B_PKEYN]      = cur;
-        out.offsets[B_PNORM]      = cur;
         cur += al(sz[B_PKEY]);
+        out.offsets[B_PNORM]      = cur;  // ple_conv writes the conv rows (B_PKEY) while it still reads normalized rows
+        cur += al(sz[B_PNORM]);
         out.offsets[B_PQ]         = cur;
         out.offsets[B_PGATED]     = cur;
         cur += al(sz[B_PQ]);
@@ -5771,7 +5783,9 @@ q4_fwd_arena_layout q4_dev_forward_arena(const q4::model & m, int32_t T_cap, int
         cur += al(sz[B_XN]);
         out.offsets[B_LO]    = cur;
         cur += al(sz[B_LO]);
-        out.offsets[B_GATE]  = cur;
+        if (trellis) {
+            out.offsets[B_GATE] = cur;
+        }
         const uint64_t g_end = cur + al(sz[B_GATE]);
         finish_g(g_end);
         const uint64_t head_gate = al((uint64_t) std::min<int64_t>(T_cap, 16) * (uint64_t) d.D);
