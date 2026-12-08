@@ -1313,7 +1313,12 @@ class dev_backend final : public q4::backend {
                 int32_t       inline_snap_k = -1;
                 const auto &  hp            = m_.hp();
                 if (snap_i < opt.snap_at.size()) {
+                    // the point at n - 1 is written inside the step, so every layer must snapshot its state there;
+                    // attn_gguf (a GGUF model's attention, q4_dev_forward.cpp) does not snapshot a QSA layer's
+                    // unfinished block: a GGUF model with QSA layers cuts the chunk at the point instead
+                    const bool attn_snaps = m_.file().is_fitq() || m_.file().is_exl3() || hp.kpool == 0;
                     const bool can_inline_n1 =
+                        attn_snaps &&
                         !layer_split_ && opt.snap_at[snap_i] == len0 + in.n - 1 && done + T == in.n && T >= 32 &&
                         !opt_.repeatable && f_.fast != 0u && f_.htp.empty() && !opt.verify_window && !rpd_main_.empty() &&
                         fb_ != nullptr && fb_->hc_fast_supported(0) && hp.ssm_d_state == 128 && hp.ssm_d_conv == 4 &&
