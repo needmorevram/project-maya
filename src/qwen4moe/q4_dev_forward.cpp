@@ -5741,19 +5741,24 @@ q4_fwd_arena_layout q4_dev_forward_arena(const q4::model & m, int32_t T_cap, int
     ded(B_BLK);
     ded(B_INJ);
     ded(B_HD);
+    // attn_gguf's buffers get ranges of their own: B_PART (split-KV partials) was never placed and stayed at offset 0,
+    // on top of B_RES (the residual), and B_GATE (attn_prep -> attn) is live together with group 4's B_Q/B_K/B_V
+    ded(B_PART);
+    ded(B_GATE);
 
     uint64_t arena_end = base;
     auto     finish_g  = [&](uint64_t cur) {
         if (cur > arena_end) arena_end = cur;
     };
 
-    // Group 1: PLE (in-place PKEYN=PKEY, PGATED=PQ, PNORM=PKEY)
+    // Group 1: PLE (in-place PKEYN=PKEY, PGATED=PQ; PNORM has its own rows)
     {
         uint64_t cur              = base;
         out.offsets[B_PKEY]       = cur;
         out.offsets[B_PKEYN]      = cur;
-        out.offsets[B_PNORM]      = cur;
         cur += al(sz[B_PKEY]);
+        out.offsets[B_PNORM]      = cur;  // ple_conv writes the conv rows (B_PKEY) while it still reads normalized rows
+        cur += al(sz[B_PNORM]);
         out.offsets[B_PQ]         = cur;
         out.offsets[B_PGATED]     = cur;
         cur += al(sz[B_PQ]);
@@ -5771,7 +5776,6 @@ q4_fwd_arena_layout q4_dev_forward_arena(const q4::model & m, int32_t T_cap, int
         cur += al(sz[B_XN]);
         out.offsets[B_LO]    = cur;
         cur += al(sz[B_LO]);
-        out.offsets[B_GATE]  = cur;
         const uint64_t g_end = cur + al(sz[B_GATE]);
         finish_g(g_end);
         const uint64_t head_gate = al((uint64_t) std::min<int64_t>(T_cap, 16) * (uint64_t) d.D);
