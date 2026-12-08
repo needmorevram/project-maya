@@ -5744,9 +5744,14 @@ q4_fwd_arena_layout q4_dev_forward_arena(const q4::model & m, int32_t T_cap, int
     ded(B_INJ);
     ded(B_HD);
     // attn_gguf's buffers get ranges of their own: B_PART (split-KV partials) was never placed and stayed at offset 0,
-    // on top of B_RES (the residual), and B_GATE (attn_prep -> attn) is live together with group 4's B_Q/B_K/B_V
+    // on top of B_RES (the residual), and B_GATE (attn_prep -> attn) is live together with group 4's B_Q/B_K/B_V.
+    // A FITQ or EXL3 model never runs attn_gguf (its B_PART is one float): its B_GATE holds only hc_mix's split up
+    // product and stays in group 2, which keeps its arena T_cap * max(hc_dim, n_embd_q) floats smaller
+    const bool trellis = m.file().is_fitq() || m.file().is_exl3();
     ded(B_PART);
-    ded(B_GATE);
+    if (!trellis) {
+        ded(B_GATE);
+    }
 
     uint64_t arena_end = base;
     auto     finish_g  = [&](uint64_t cur) {
@@ -5778,6 +5783,9 @@ q4_fwd_arena_layout q4_dev_forward_arena(const q4::model & m, int32_t T_cap, int
         cur += al(sz[B_XN]);
         out.offsets[B_LO]    = cur;
         cur += al(sz[B_LO]);
+        if (trellis) {
+            out.offsets[B_GATE] = cur;
+        }
         const uint64_t g_end = cur + al(sz[B_GATE]);
         finish_g(g_end);
         const uint64_t head_gate = al((uint64_t) std::min<int64_t>(T_cap, 16) * (uint64_t) d.D);

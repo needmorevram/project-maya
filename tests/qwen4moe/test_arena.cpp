@@ -7,7 +7,8 @@
 //   bounds     every buffer lies inside the arena
 //   dedicated  the buffers that live across a layer's phases (the residual B_RES, B_CUR, B_BLK, B_INJ, the draft h
 //              B_HD, the attention's split-KV partials B_PART and its gate B_GATE: attn_prep writes it, the attention
-//              reads it after the projections of group 4) share bytes with no other buffer
+//              reads it after the projections of group 4; a FITQ or EXL3 model's B_GATE is only hc_mix's split up
+//              product, in group 2 beside B_XN and B_LO) share bytes with no other buffer
 //   groups     the buffers of one phase (PLE, HC + MTP, gated DeltaNet, attention, MoE) share bytes only where the
 //              arena aliases them on purpose (B_PKEYN = B_PKEY, B_PGATED = B_PQ, compact MoE: B_DOWN = B_GU);
 //              B_PNORM is not among them (ple_conv writes the conv rows into B_PKEY while it reads normalized rows)
@@ -122,9 +123,12 @@ void check_layout(const std::string & name, const q4::model & m, int32_t T, int6
         CHECKF(r[(size_t) i].hi <= lay.total_floats, "%s: %s ends at %llu, past the arena's %llu floats", what,
                k_names[i], (unsigned long long) r[(size_t) i].hi, (unsigned long long) lay.total_floats);
     }
+    // (a FITQ or EXL3 model never runs attn_gguf: its B_GATE, hc_mix's split up product, belongs to group 2 and must
+    // only keep clear of B_XN and B_LO there)
+    const bool trellis = m.file().is_fitq() || m.file().is_exl3();
     for (int a : k_dedicated) {
         for (int b = 0; b < B_N; ++b) {
-            if (b == a) {
+            if (b == a || (trellis && a == B_GATE && b != B_XN && b != B_LO)) {
                 continue;
             }
             CHECKF(!overlap(r[(size_t) a], r[(size_t) b]), "%s: %s [%llu, %llu) shares floats with %s [%llu, %llu)",
