@@ -6390,6 +6390,18 @@ class dev_backend final : public q4::backend {
     std::vector<float>               pre_ple_;
     std::atomic<bool>                ple_warm_stop_{ false };
     std::thread                      ple_warm_thr_;
+    // stops and joins the warming thread when the members are destroyed: a constructor that throws after starting it
+    // (no room for the start, a failed upload) does not run ~dev_backend, and a joinable std::thread would end the
+    // process in std::terminate instead of the error. Declared after the thread, so destroyed before it.
+    struct ple_warm_join {
+        dev_backend * b;
+        ~ple_warm_join() {
+            b->ple_warm_stop_.store(true, std::memory_order_relaxed);
+            if (b->ple_warm_thr_.joinable()) {
+                b->ple_warm_thr_.join();
+            }
+        }
+    } ple_warm_join_{ this };
 };
 
 }  // namespace
