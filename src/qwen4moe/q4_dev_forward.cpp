@@ -5612,7 +5612,9 @@ struct runner {
             mmc(q4fast_mtp, L.eh_proj_h, B(B_CAT) + d.E, 2 * d.E, T * d.hc, B(B_XN), d.E);
             elem(q4_elem_add, B(B_RES), d.E, B(B_XN), d.E, B(B_RES), d.E, T * d.hc, d.E);
         }
-        if (batch == nullptr && h_out == nullptr && f.moe_counts == nullptr) {
+        // (the KV-only update mixes with the separate hc_attn_down; a merged hc_attn_down_inject, as the GGUF files
+        // store it, leaves hc_attn_down empty: such a block takes the whole path below)
+        if (batch == nullptr && h_out == nullptr && f.moe_counts == nullptr && L.hc_attn_di.data == nullptr) {
             hc_mix(B(B_RES), T, L.hc_attn_norm, L.hc_attn_down, L.hc_attn_up, q4_wdesc{}, q4_wdesc{}, 0, B(B_CUR),
                    nullptr);
             attn_kv_only((int) il, L);
